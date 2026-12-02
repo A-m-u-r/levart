@@ -1,0 +1,170 @@
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  POETRY_VIRTUALENVS_IN_PROJECT: "true"
+  POETRY_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pypoetry"
+  DOCKER_IMAGE_NAME: $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG
+
+stages:
+  - setup
+  - quality
+  - tests
+  - build
+  - deploy
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: "$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS"
+      when: never
+    - if: "$CI_COMMIT_BRANCH"
+
+default:
+  image: python:3.10
+  cache:
+    key:
+      files:
+        - .gitlab-ci.yml
+        - poetry.lock
+    paths:
+      - .cache/pip
+      - .cache/pypoetry
+      - .venv
+
+# Jobs templates ------------------
+
+.install-deps-template: &install-deps
+  before_script:
+    - python --version
+    - pip install poetry==1.4.1
+    - echo "Installing packages..."
+    - make setup
+
+.quality-template: &quality
+  <<: *install-deps
+  stage: quality
+  rules:
+    - when: always
+
+.test-template: &test
+  <<: *install-deps
+  stage: tests
+  variables:
+    PG_HOST: $PG_HOST
+    PG_DATABASE: $PG_DATABASE
+    PG_USER: $PG_USER
+    PG_PASSWORD: $PG_PASSWORD
+    SECRET_KEY: $SECRET_KEY
+  coverage: '/TOTAL.*\s(\d+\.\d+\%)/'
+  script:
+    - export PG_USER=$PG_USER
+    - export PG_PASSWORD=$PG_PASSWORD
+    - export SECRET_KEY=$SECRET_KEY
+    - export PG_HOST=$PG_HOST
+    - export PG_DATABASE=$PG_DATABASE
+    - echo "Starting tests..."
+    - make test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == 'merge_request_event'
+
+# Build success job -----------------
+
+setup:
+  <<: *install-deps
+  stage: setup
+  script: poetry config --list
+  rules:
+    - when: always
+
+# Quality jobs ----------------------
+
+check-isort:
+  <<: *quality
+  script: make isort
+
+check-flake:
+  <<: *quality
+  script: make flake
+
+check-mypy:
+  <<: *quality
+  script: make mypy
+
+check-pylint:
+  <<: *quality
+  script: make pylint
+
+check-safety:
+  <<: *quality
+  script: make safety
+
+# Tests jobs ------------------------
+
+test-python3.10:
+  <<: *test
+  needs: [setup]
+
+test-python3.11:
+  <<: *test
+  cache: []
+  image: python:3.11
+  needs: [setup]
+
+# Build job --------------------------
+
+docker-build:
+  image: docker:24.0.5
+  services:
+    - docker:24.0.5-dind
+  stage: build
+  before_script:
+  - docker login -u "$CI_DEPLOY_USER" -p "$CI_DEPLOY_PASSWORD" $CI_REGISTRY
+  script:
+    - docker build
+      --build-arg PG_USER=$PG_USER
+      --build-arg PG_PASSWORD=$PG_PASSWORD
+      --build-arg PG_HOST=$PG_HOST
+      --build-arg PG_DATABASE=$PG_DATABASE
+      --build-arg SECRET_KEY=$SECRET_KEY
+      --build-arg ALGORITHM=$ALGORITHM
+      --build-arg ACCESS_TOKEN_EXPIRE_MINUTES=$ACCESS_TOKEN_EXPIRE_MINUTES
+      --pull -t "$DOCKER_IMAGE_NAME" .
+    - docker push "$DOCKER_IMAGE_NAME"
+    - |
+      if [[ "$CI_COMMIT_BRANCH" == "$CI_DEFAULT_BRANCH" ]]; then
+        docker tag "$DOCKER_IMAGE_NAME" "$CI_REGISTRY_IMAGE:latest"
+        docker push "$CI_REGISTRY_IMAGE:latest"
+      fi
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+      exists:
+        - Dockerfile
+
+# Deploy job ----------------------------
+
+docker-deploy:
+  image: alpine:latest
+  before_script:
+    - 'command -v ssh-agent >/dev/null || ( apk update && apk add openssh-client )'
+    - eval $(ssh-agent -s)
+    - chmod 400 "$ID_RSA"
+    - ssh-add "$ID_RSA"
+    - mkdir -p ~/.ssh
+    - chmod 700 ~/.ssh
+    - '[[ -f /.dockerenv ]] && echo -e "Host *\n\tStrictHostKeyChecking no\n\n" >> ~/.ssh/config'
+  stage: deploy
+  environment:
+    name: levart_db
+    url: $SERVER_IP
+  script:
+    - >
+      ssh $SERVER_USER@$SERVER_IP -v
+      "
+        docker login -u "$CI_DEPLOY_USER" -p "$CI_DEPLOY_PASSWORD" $CI_REGISTRY;
+        docker container rm -f LEVART-BACK || true;
+        docker rmi $DOCKER_IMAGE_NAME || true;
+        docker pull $DOCKER_IMAGE_NAME;
+        docker run -d -p 8080:8080 --name LEVART-BACK $DOCKER_IMAGE_NAME;
+        exit;
+      "
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"

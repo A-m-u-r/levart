@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: levart
+      POSTGRES_DB: levart
+      POSTGRES_PASSWORD: ${LEVART_DB_PASSWORD:?Database password is required}
+    volumes:
+      - levart_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U levart -d levart"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  api:
+    build:
+      context: ..
+      dockerfile: local/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PG_USER: levart
+      PG_PASSWORD: ${LEVART_DB_PASSWORD:?Database password is required}
+      PG_HOST: db
+      PG_DATABASE: levart
+      SECRET_KEY: ${LEVART_SECRET_KEY:?Secret key is required}
+      ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: 60
+    volumes:
+      - levart_avatars:/app/static/avatars
+      - ../catalog:/catalog:ro
+      - ./seed_if_empty.py:/setup/seed_if_empty.py:ro
+    ports:
+      - "127.0.0.1:${LEVART_API_PORT:-8080}:8080"
+volumes:
+  levart_db:
+  levart_avatars:

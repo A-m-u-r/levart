@@ -1,0 +1,51 @@
+[tool.poetry]
+name = "levart_web_app"
+version = "0.1.0"
+description = ""
+authors = ["Alexandra Korneeva"]
+
+[tool.poetry.dependencies]
+python = "^3.10, <3.12"
+fastapi = "0.100.1"
+uvicorn = "^0.21.1"
+python-dotenv = "^1.0.0"
+sqlalchemy = {extras = ["mypy"], version = "^2.0.16"}
+Jinja2 = "^3.1.2"
+psycopg2-binary = "^2.9.6"
+numpy = "^1.24.3"
+scipy = "^1.10.1"
+httpx = "^0.24.1"
+python-jose = {extras = ["cryptography"], version = "^3.3.0"}
+passlib = {extras = ["bcrypt"], version = "^1.7.4"}
+python-multipart = "^0.0.6"
+aiofiles = "^23.1.0"
+types-aiofiles = "^23.1.0.5"
+pydantic = "2.5.1"
+pydantic-extra-types = "^2.0.0"
+email-validator = "^2.0.0.post2"
+pydantic-settings = "^2.0.3"
+phonenumbers = "^8.13.19"
+
+[tool.poetry.dev-dependencies]
+
+[tool.poetry.group.parsers.dependencies]
+selenium = "^4.8.3"
+joblib = "^1.2.0"
+playwright = "^1.32.1"
+beautifulsoup4 = "^4.12.2"
+
+[tool.poetry.group.quality.dependencies]
+flake8 = "^6.0.0"
+pylint = "^2.17.4"
+isort = "^5.12.0"
+black = "^23.3.0"
+safety = "^2.3.5"
+types-selenium = "^3.141.9"
+
+
+[tool.poetry.group.test.dependencies]
+pytest = "^7.3.1"
+
+[build-system]
+requires = ["poetry-core>=1.0.0"]
+build-backend = "poetry.core.masonry.api"
